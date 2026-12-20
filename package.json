@@ -1,0 +1,19 @@
+{
+  "name": "unified-chat-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "신규 도우미 통합 채팅의 외부 플랫폼 연동을 회사 DB · Redis 없이 로컬에서 검증하는 독립 프로젝트",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/main.ts",
+    "dev": "node --watch --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/main.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "sync-vendor": "node scripts/sync-vendor.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}

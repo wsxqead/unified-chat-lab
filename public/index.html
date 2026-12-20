@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>unified-chat-lab</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>unified-chat-lab</strong><span class="sub">신규 도우미 외부 플랫폼 연동 검증 · 로컬</span></div>
+  <div id="banner" class="banner" hidden></div>
+  <div class="auto"><label><input type="checkbox" id="autoMock"> 모의 자동 생성</label></div>
+</header>
+<div class="layout">
+  <aside id="cards" class="cards" aria-label="플랫폼 연동"></aside>
+  <main class="main">
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="feed" class="on">통합 피드</button>
+      <button role="tab" data-tab="logs">연결 상태 · 오류 로그 <span id="errBadge" class="dot" hidden></span></button>
+      <button role="tab" data-tab="debug">수신 디버그(마스킹)</button>
+    </nav>
+    <section id="tab-feed" class="tabpane">
+      <div class="filters">
+        <span class="lbl">플랫폼</span><div id="platformFilters" class="chips"></div>
+        <span class="lbl">종류</span>
+        <select id="kindFilter"><option value="ALL">전체</option><option value="CHAT">채팅</option><option value="DONATION">후원</option><option value="SUBSCRIPTION">구독</option></select>
+        <span class="lbl">출처</span>
+        <select id="sourceFilter"><option value="ALL">실제 + 모의</option><option value="REAL">실제만</option><option value="MOCK">모의만</option></select>
+        <button id="clearFeed" class="ghost">피드 비우기</button>
+      </div>
+      <div id="feed" class="feed" aria-live="polite"></div>
+      <div class="foot"><span id="feedCount"></span><label><input type="checkbox" id="follow" checked> 자동 스크롤</label></div>
+    </section>
+    <section id="tab-logs" class="tabpane" hidden>
+      <div class="filters"><button id="clearLogs" class="ghost">지우기</button><span class="hint">연결 · 수집 상태 변경, 재연결, 오류가 시간순으로 쌓입니다(토큰 · 응답 본문은 기록하지 않음).</span></div>
+      <div id="logs" class="logs"></div>
+    </section>
+    <section id="tab-debug" class="tabpane" hidden>
+      <div class="filters"><span class="lbl">플랫폼</span><select id="debugPlatform"><option value="">전체</option></select><button id="clearDebug" class="ghost">지우기</button>
+        <span class="hint">수신 원문을 토큰 · 키 · 인증 코드는 가리고 식별자는 일부만 남겨 보여 줍니다. 채팅 글 · 닉네임은 그대로입니다.</span></div>
+      <div id="debug" class="debug"></div>
+    </section>
+  </main>
+</div>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

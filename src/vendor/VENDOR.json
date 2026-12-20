@@ -1,0 +1,23 @@
+{
+  "sourceBranch": "feature/unified-chat",
+  "sourceCommit": "0359bfffe92b145dc5e53ca62dc3e8457ef2f4c3",
+  "syncedAt": "2026-12-19T14:59:45.327Z",
+  "files": {
+    "logger.ts": "81c429070d66f11f",
+    "platforms/chzzk.ts": "e577db0e9bbee7fc",
+    "platforms/collector.ts": "676107ef54d6cc24",
+    "platforms/connectionStore.ts": "bb817d4124f62584",
+    "platforms/credentialBox.ts": "fe5a814f5d2ea532",
+    "platforms/eioClient.ts": "7f68d3f79632d87a",
+    "platforms/linkService.ts": "8b315bcfe76f1624",
+    "platforms/manager.ts": "946877189b10a932",
+    "platforms/providers.ts": "1985555ff7fe8909",
+    "platforms/registry.ts": "e9ad199e9b093b5d",
+    "platforms/runtime.ts": "0816df39eb9ecbcb",
+    "platforms/tokenSource.ts": "3a2554affdf89fb9",
+    "platforms/types.ts": "3b3835ee8049145b",
+    "platforms/youtube.ts": "f2d04cfea7ae2d15",
+    "unifiedChat/types.ts": "cad19b6e616ca092",
+    "unifiedChat/fromFlextv.ts": "678eaa2346e374fb"
+  }
+}
