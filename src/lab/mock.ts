@@ -10,7 +10,7 @@ const NAMES = ["하늘별", "민트초코", "콩이아빠", "새벽감성", "고
 const CHATS = ["안녕하세요!", "오늘 방송 재밌어요 ㅋㅋ", "ㅎㅇㅎㅇ", "이거 어떻게 하는 거예요?", "와 대박", "화면 잘 보여요", "ㅋㅋㅋㅋㅋ", "응원합니다 🔥"];
 const DONATION_TEXTS = ["맛있는 거 사드세요!", "항상 응원해요", "", "첫 후원이에요 :)"];
 /** 후원 단위: 플랫폼 단위 그대로(서로 환산하지 않음). FLEXTV · 투네이션의 단위는 확인되지 않아 모의에서도 FLEXTV · KRW 로만 표시 */
-const UNIT: Record<Platform, string> = { FLEXTV: "FLEXTV", YOUTUBE: "KRW", CHZZK: "CHZZK_CHEESE", SOOP: "SOOP_BALLOON", TOONATION: "KRW" };
+const UNIT: Record<Platform, string> = { FLEXTV: "FLEXTV", YOUTUBE: "KRW", CHZZK: "CHZZK_CHEESE", SOOP: "SOOP_BALLOON", TOONATION: "TOONATION_CASH" };
 const AMOUNTS: Record<Platform, number[]> = { FLEXTV: [10, 50, 100, 500], YOUTUBE: [1000, 5000, 10000], CHZZK: [100, 500, 1000, 5000], SOOP: [10, 100, 500, 1000], TOONATION: [1000, 3000, 5000, 10000] };
 
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!;

@@ -1,6 +1,6 @@
 # unified-chat-lab
 
-신규 도우미 통합 채팅의 외부 플랫폼 연동(FLEXTV · YouTube · 치지직 · SOOP · 투네이션)을 **회사 DB · Redis · 개발 서버 없이** 이 PC 에서 개발 · 검증하는 독립 프로젝트입니다. 의존 패키지는 `ws` 하나(투네이션 ping 프레임용, `npm install`). Node 22.18+ 필요.
+신규 도우미 통합 채팅의 외부 플랫폼 연동(FLEXTV · YouTube · 치지직 · SOOP · 투네이션)을 **회사 DB · Redis · 개발 서버 없이** 이 PC 에서 개발 · 검증하는 독립 프로젝트입니다. 의존 패키지는 `ws` 하나(투네이션 WebSocket 연결용, `npm install`). Node 22.18+ 필요.
 
 ## 실행 (Windows)
 1. Node.js 22.18 이상 설치
@@ -26,7 +26,8 @@
 | YouTube | O (채팅) | OAuth, `liveChatMessages.list` 폴링. 슈퍼챗 미지원. 할당량 주의 |
 | 치지직 | O (채팅), 후원은 `CHZZK_DONATION=on` | 후원 구독 경로/필드는 **미확인** → 디버그 화면으로 확인 |
 | FLEXTV | 수신기(`POST /event/message`) | OAuth 없음. FLEXTV 본체가 이 PC 로 보내야 도착(본체 설정은 건드리지 않음). 후원 매핑은 추정 |
-| 투네이션 | 기본 막음, `TOONATION_ENABLED=on` 시 후원만(비공식 위젯 프로토콜) | **실연결 미확인** → [docs/SOOP-TOONATION.md](docs/SOOP-TOONATION.md) |
+| 투네이션 | 기본 막음, `TOONATION_ENABLED=on` 시 후원만(비공식 위젯 프로토콜) | **1차 실연결 검증 완료(본인 위젯 · 테스트 후원), 허용 여부 · 장시간 · 유료 후원 미확인** → [docs/SOOP-TOONATION.md](docs/SOOP-TOONATION.md) |
+| YouTube 채팅 발송 · 채팅 매니저 | 기본 꺼짐(발송 안 함 · 자동 응답 꺼짐 · 타이머 중지), 공식 API 만 | **가짜 서버 테스트 통과, 실계정 · 테스트 방송 검증 미수행** → [docs/YOUTUBE-CHAT-SEND.md](docs/YOUTUBE-CHAT-SEND.md) |
 | SOOP | **막음** | 공식 규격/허용 범위 미확인 |
 
 ## 플랫폼 앱 등록

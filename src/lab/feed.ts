@@ -5,10 +5,11 @@ import { FEED_MAX, type ChatLine, type Platform } from "../vendor/unifiedChat/ty
  * source: REAL = 실제 플랫폼 수집기 · FLEXTV 본체 이벤트 수신으로 들어온 줄, MOCK = 모의(시뮬레이터) 줄. 화면이 MOCK 을 따로 표시한다.
  */
 export type LineSource = "REAL" | "MOCK";
-export type FeedEntry = { seq: number; source: LineSource; line: ChatLine };
+/** test: 플랫폼이 테스트 알림으로 표시한 줄(실제 후원이 아님). source 와 별개 — 수집은 실제 연결(REAL)로 받았지만 내용은 테스트 */
+export type FeedEntry = { seq: number; source: LineSource; line: ChatLine; test?: boolean };
 
 export type Feed = {
-  add(line: ChatLine, source: LineSource): boolean;
+  add(line: ChatLine, source: LineSource, opts?: { test?: boolean }): boolean;
   list(): FeedEntry[];
   clear(source?: LineSource): void;
   count(): Record<Platform, { real: number; mock: number }>;
@@ -21,10 +22,10 @@ export function createFeed(max = FEED_MAX): Feed {
   const listeners = new Set<(entry: FeedEntry) => void>();
   let seq = 0;
   return {
-    add(line, source) {
+    add(line, source, opts) {
       if (ids.has(line.id)) return false;
       ids.add(line.id);
-      const entry: FeedEntry = { seq: ++seq, source, line };
+      const entry: FeedEntry = { seq: ++seq, source, line, ...(opts?.test ? { test: true } : {}) };
       entries.push(entry);
       while (entries.length > max) ids.delete(entries.shift()!.line.id);
       for (const fn of listeners) fn(entry);

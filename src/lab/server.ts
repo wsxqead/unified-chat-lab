@@ -136,6 +136,41 @@ export function createLabServer(lab: Lab): Server {
       }
     }
 
+    // ---- YouTube 채팅 발송 · 채팅 매니저 검증(자동 발송은 화면에서 명시적으로 켜야 함) ----
+    if (path.startsWith("/api/youtube/")) {
+      const yt = lab.youtube;
+      if (method === "GET" && path === "/api/youtube/bot") return json(res, 200, await yt.state());
+      if (method === "POST" && path === "/api/youtube/consent") return json(res, 200, await yt.consent());
+      if (method === "PUT" && path === "/api/youtube/mode") {
+        yt.setMode(input.mode);
+        return json(res, 200, { ok: true });
+      }
+      if (method === "POST" && path === "/api/youtube/send") {
+        const r = await yt.send(typeof input.text === "string" ? input.text : "");
+        return json(res, r.ok ? 200 : 422, r.ok ? { ok: true, status: r.status, units: r.units } : { ok: false, error: { code: r.code, reason: r.reason, status: r.status, message: r.message || r.reason } });
+      }
+      if (method === "PUT" && path === "/api/youtube/commands") {
+        yt.setCommands(input.items, typeof input.respondToOwner === "boolean" ? input.respondToOwner : undefined);
+        return json(res, 200, { ok: true });
+      }
+      if (method === "PUT" && path === "/api/youtube/auto-reply") {
+        yt.setAutoReply(input.enabled === true);
+        return json(res, 200, { ok: true });
+      }
+      if (method === "PUT" && path === "/api/youtube/timers") {
+        yt.setTimers(input.items);
+        return json(res, 200, { ok: true });
+      }
+      if (method === "POST" && path === "/api/youtube/timers/start") {
+        yt.startTimers();
+        return json(res, 200, { ok: true });
+      }
+      if (method === "POST" && path === "/api/youtube/timers/stop") {
+        yt.stopTimers();
+        return json(res, 200, { ok: true });
+      }
+    }
+
     if (method === "POST" && path === "/api/toonation/widget") {
       return json(res, 200, await lab.connectToonation(typeof input.url === "string" ? input.url : ""));
     }

@@ -32,7 +32,7 @@ export function teeHttp(base: HttpFn, hub: DebugHub): HttpFn {
     }
     hub.event({ platform, channel: "http", name: `${method} ${pathOf(url)}`, summary: `HTTP ${res.status}` });
     // 채팅 본문만 싣는다(토큰 교환 · 갱신 응답은 상태만 남기고 본문은 읽지 않음)
-    if (res.ok && /\/liveChat\/messages/.test(url)) {
+    if (res.ok && method === "GET" && /\/liveChat\/messages/.test(url)) {
       try {
         const body = (await res.clone().json()) as { items?: unknown[]; pollingIntervalMillis?: unknown; nextPageToken?: unknown; offlineAt?: unknown };
         hub.event({ platform: "YOUTUBE", channel: "http", name: "liveChat/messages items", summary: `${body.items?.length ?? 0}건 · poll ${String(body.pollingIntervalMillis ?? "?")}ms`, payload: { items: body.items ?? [], offlineAt: body.offlineAt } });

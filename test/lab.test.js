@@ -51,7 +51,7 @@ test("모의 줄은 MOCK 으로 구분되고 같은 id 는 한 번만, 비우기
   assert.equal(entries.length, 5);
   assert.ok(entries.every((e) => e.source === "MOCK"));
   const units = Object.fromEntries(entries.map((e) => [e.line.platform, e.line.donation.unit]));
-  assert.deepEqual(units, { YOUTUBE: "KRW", CHZZK: "CHZZK_CHEESE", SOOP: "SOOP_BALLOON", TOONATION: "KRW", FLEXTV: "FLEXTV" });
+  assert.deepEqual(units, { YOUTUBE: "KRW", CHZZK: "CHZZK_CHEESE", SOOP: "SOOP_BALLOON", TOONATION: "TOONATION_CASH", FLEXTV: "FLEXTV" });
   assert.ok(entries.every((e) => e.line.id.includes("mock-")));
   assert.equal(t.lab.feed.add(entries[0].line, "MOCK"), false);
 });
@@ -189,15 +189,18 @@ test("YouTube: liveBroadcasts 에서 mine 을 빼고, 방송 없음 · 라이브
   }
 });
 
+/** 실제 위젯 구조: window.payload = JSON.parse("{\\u0022…\\u0022}") — 따옴표가 \\u0022 로 이스케이프된 JS 문자열 리터럴. 값은 가짜 */
+const widgetHtml = (payload, extra = {}) => '<html><head><!-- Payload --><script type="text/javascript">\n\t"use strict";\n\twindow.payload = JSON.parse("' + JSON.stringify({ toonaADAgree: false, filterCode: 2, remoteConf: { donation: 1, enabled_tts: 1 }, uid: "UID0123456789", payload, cm: false, LocaleCode: "en", ...extra }).replace(/"/g, "\\u0022") + '");\n\tObject.freeze(window.payload);\n\t</script><!-- trackJs begin --><script src="/static/a.js"></script></head><body></body></html>';
+
 test("투네이션: 위젯 연결 → 후원 수신 → 비밀 비노출 → 끊김 재연결 → 해제", async () => {
   const { isWidgetUrl } = await import("../src/lab/toonation.ts");
   const WIDGET = "https://toon.at/widget/alertbox/AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHH";
   assert.ok(isWidgetUrl(WIDGET)); assert.ok(!isWidgetUrl("https://evil.example/widget/alertbox/AAAABBBBCCCC")); assert.ok(!isWidgetUrl("http://toon.at/widget/alertbox/AAAABBBBCCCC")); assert.ok(!isWidgetUrl("https://toon.at/dashboard"));
   const sockets = []; const pings = [];
-  const toon = (url, h) => { const s = { h, url, closed: false }; sockets.push(s); queueMicrotask(() => h.onOpen()); return { ping: (d) => pings.push(d), close: () => { s.closed = true; } }; };
+  const toon = (url, h) => { const s = { h, url, closed: false }; sockets.push(s); queueMicrotask(() => h.onOpen()); return { send: (d) => pings.push(d), close: () => { s.closed = true; } }; };
   let widgetStatus = 200;
   const http = async (url) => {
-    if (url === WIDGET) return widgetStatus === 200 ? new Response('<script>var cfg={"payload":"PAYLOAD123abc","x":1}</script>', { status: 200 }) : new Response("", { status: widgetStatus });
+    if (url === WIDGET) return widgetStatus === 200 ? new Response(widgetHtml("PAYLOAD123abc"), { status: 200 }) : new Response("", { status: widgetStatus });
     return new Response("{}", { status: 404 });
   };
   const t = await boot(config({ toonation: true, dataDir: mkdtempSync(join(tmpdir(), "lab-toon-")) }), { http, toonation: toon, timing: { backoffStartMs: 50, backoffMaxMs: 100, syncMs: 100000 } }); closers.push(t.close);
@@ -211,7 +214,7 @@ test("투네이션: 위젯 연결 → 후원 수신 → 비밀 비노출 → 끊
   for (let i = 0; i < 40 && t.lab.feed.list().length < 1; i++) await new Promise((r) => setTimeout(r, 25));
   const lines = t.lab.feed.list();
   assert.equal(lines.length, 1); assert.equal(lines[0].source, "REAL");
-  assert.deepEqual([lines[0].line.platform, lines[0].line.author.name, lines[0].line.donation, lines[0].line.text], ["TOONATION", "후원왕", { value: 3000, unit: "KRW" }, "화이팅"]);
+  assert.deepEqual([lines[0].line.platform, lines[0].line.author.name, lines[0].line.donation, lines[0].line.text], ["TOONATION", "후원왕", { value: 3000, unit: "TOONATION_CASH" }, "화이팅"]);
   const card = () => t.call("GET", "/api/state").then((r) => r.json()).then((s) => s.platforms.find((p) => p.platform === "TOONATION"));
   assert.equal((await card()).link.collect.state, "RUNNING");
   // 비밀 비노출: 상태 · 디버그 · 저장 파일
@@ -240,4 +243,81 @@ test("투네이션: 위젯 연결 → 후원 수신 → 비밀 비노출 → 끊
 test("투네이션은 TOONATION_ENABLED 없이는 막힌 채", async () => {
   const t = await boot(); closers.push(t.close);
   assert.equal((await t.call("POST", "/api/toonation/widget", { url: "https://toon.at/widget/alertbox/AAAABBBBCCCC" })).status, 409);
+});
+
+test("투네이션 진단: payload 추출 방식 · 리다이렉트 · 실패 단서 · 소켓 오류 분류(주소 · payload 비노출)", async () => {
+  const { extractPayload, fetchPayload, describeSocketError } = await import("../src/lab/toonation.ts");
+  const { decodeJsStringLiteral } = await import("../src/lab/toonation.ts");
+  assert.deepEqual(extractPayload(widgetHtml("AbC123def456")), { ok: true, payload: "AbC123def456" });
+  assert.match(extractPayload("<html>nothing</html>").reason, /window\.payload 초기화 구문이 없음/);
+  assert.match(extractPayload("window.payload = somethingElse();").reason, /JSON\.parse/);
+  assert.equal(extractPayload('window.payload = JSON.parse("not json");').reason, "payload 문자열이 JSON 이 아님");
+  assert.match(extractPayload(widgetHtml(123)).reason, /payload 문자열 필드가 없음/);
+  assert.match(extractPayload(widgetHtml("bad payload!")).reason, /형식/);
+  assert.match(extractPayload('window.payload = JSON.parse("\\q");').reason, /이스케이프/);
+  // 디코더: 유니코드 · 16진 · 단순 이스케이프, 모르는 이스케이프는 null
+  assert.equal(decodeJsStringLiteral('"a\\u0022b\\x41\\n\\\\\\/\\u00e9"'), 'a"bA\n\\/é');
+  assert.equal(decodeJsStringLiteral('"\\q"'), null);
+  // 코드 실행 없음: 리터럴 안의 식은 문자열로만 취급
+  globalThis.__pwned = false;
+  assert.equal(extractPayload('window.payload = JSON.parse("{\\u0022payload\\u0022:\\u0022AAAAAAAA\\u0022}"); globalThis.__pwned = true;').ok, true);
+  assert.equal(globalThis.__pwned, false);
+
+  const W = "https://toon.at/widget/alertbox/AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHH";
+  const steps = [];
+  const trace = (step, summary) => steps.push(`${step}:${summary}`);
+  const sig = new AbortController().signal;
+  const html = (body, type = "text/html; charset=utf-8") => new Response(body, { status: 200, headers: { "content-type": type } });
+  // 리다이렉트(같은 호스트) 후 성공
+  let n = 0;
+  const redirecting = async (url) => (n++ === 0 ? new Response(null, { status: 302, headers: { location: "/widget/alertbox/AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHH/101" } }) : html(widgetHtml("PAYLOAD123abc")));
+  assert.equal(await fetchPayload(redirecting, W, sig, trace), "PAYLOAD123abc");
+  assert.ok(steps.some((s) => s.startsWith("redirect:")) && steps.some((s) => s.startsWith("page:")));
+  // 다른 호스트 / 로그인 리다이렉트는 따라가지 않음
+  await assert.rejects(fetchPayload(async () => new Response(null, { status: 302, headers: { location: "https://evil.example/x" } }), W, sig), /다른 호스트/);
+  await assert.rejects(fetchPayload(async () => new Response(null, { status: 302, headers: { location: "/login" } }), W, sig), /로그인/);
+  // 못 찾으면 추측하지 않고 키워드 주변 구조만 남긴다(긴 값은 가림)
+  const odd = async () => html('<script src="/static/app.js"></script><script>var cfg={payload:"AAAA1111BBBB2222CCCC3333"};new WebSocket(u)</script>');
+  const e2 = await fetchPayload(odd, W, sig, trace).catch((e) => e);
+  assert.match(e2.message, /못 찾음: 페이지에 window\.payload 초기화 구문이 없음/); assert.ok(steps.some((s) => s.startsWith("context:") && s.includes("payload")));
+  assert.ok(!steps.some((s) => s.includes("AAAA1111BBBB")));
+  // 끝내 없으면 단서가 오류 문구에 들어가고, 주소 · 키는 없다
+  const err = await fetchPayload(async () => html("<html><body>빈 껍데기</body></html>"), W, sig, trace).catch((e) => e);
+  assert.match(err.message, /payload\) 못 찾음/); assert.match(err.message, /초기화 구문이 없음/); assert.ok(!err.message.includes("AAAABBBB"));
+  assert.ok(![...steps].some((s) => s.includes("AAAABBBB") || s.includes("PAYLOAD123abc") || s.includes("AAAA1111")), "trace 에 비밀 없음");
+  // 소켓 오류 분류
+  assert.match(describeSocketError({ code: "ENOTFOUND", message: "getaddrinfo ENOTFOUND ws.toon.at" }), /DNS/);
+  assert.match(describeSocketError({ code: "ECONNREFUSED" }), /거절/);
+  assert.ok(!describeSocketError({ message: "bad wss://ws.toon.at/SECRETPAYLOADVALUE12345678 fail" }).includes("SECRETPAYLOAD"));
+});
+
+test("투네이션: 실제 확인 구조 — type 0 설정 제외 · 테스트 후원 구분 · 캐시 단위 · heartbeat 는 텍스트", async () => {
+  const { toonationLineFromMessage, describeToonMessage, isToonationTestLine, toonationCollector } = await import("../src/lab/toonation.ts");
+  const test101 = { test: 1, code: 101, content: { amount: 1000, message: "후원 테스트 입니다.", uid: "UID-SECRET-1", account: "test-account", name: "테스트 후원자", image: "https://img.example/p.png", test_noti: 1, tts_link: "https://tts.example/x" } };
+  const line = toonationLineFromMessage(test101, 1_700_000_000_000);
+  assert.deepEqual([line.donation, isToonationTestLine(line), line.author.name], [{ value: 1000, unit: "TOONATION_CASH" }, true, "테스트 후원자"]);
+  assert.ok(!line.id.includes("UID-SECRET-1") && !JSON.stringify(line).includes("UID-SECRET-1"), "uid 는 중복 키 · 줄에 쓰지 않음");
+  const real = toonationLineFromMessage({ code: 101, content: { amount: 500, message: "hi", account: "a", name: "n" } }, 1_700_000_000_000);
+  assert.equal(isToonationTestLine(real), false);
+  assert.equal(toonationLineFromMessage({ type: 0, conf: { x: 1 }, token: "EXT-TOKEN", conf_version: 3 }, 1), null, "초기 설정은 후원이 아님");
+  // 디버그 요약: 설정 원문 · 토큰 · uid · 링크 비노출
+  const cfg = describeToonMessage(JSON.stringify({ type: 0, conf: { k: "v" }, token: "EXTERNAL-AUTH-TOKEN-VALUE", conf_version: 3 }));
+  assert.ok(!JSON.stringify(cfg).includes("EXTERNAL-AUTH-TOKEN") && /설정/.test(cfg.summary) && cfg.payload.keys.includes("conf"));
+  const don = JSON.stringify(describeToonMessage(JSON.stringify(test101)));
+  for (const s of ["UID-SECRET-1", "img.example", "tts.example"]) assert.ok(!don.includes(s), s);
+  assert.ok(don.includes("테스트 후원자") && don.includes("후원(테스트)"));
+  // heartbeat: 서버 "#ping" → 텍스트 "#pong" 응답, 간격 실측 trace, 줄은 만들지 않음
+  const sent = []; const traces = []; let h;
+  const connector = (url, hh) => { h = hh; queueMicrotask(() => hh.onOpen()); return { send: (d) => sent.push(d), close() {} }; };
+  const ac = new AbortController(); const lines = [];
+  const col = toonationCollector(connector, { trace: (s, m) => traces.push(`${s}:${m}`) });
+  const env = { tokens: { accessToken: async () => "https://toon.at/widget/alertbox/AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHH" }, http: async () => new Response(widgetHtml("PAY123abc"), { status: 200 }), signal: ac.signal, now: Date.now, report: async () => {}, sink: async (l) => { lines.push(l); }, logger: { info() {}, error() {} } };
+  const run = col(env);
+  for (let i = 0; i < 40 && !h; i++) await new Promise((r) => setTimeout(r, 10));
+  h.onMessage("#ping"); await new Promise((r) => setTimeout(r, 30)); h.onMessage("#ping"); h.onMessage("#pong");
+  assert.deepEqual(sent, ["#pong", "#pong"]); assert.equal(lines.length, 0);
+  assert.ok(traces.some((t) => /heartbeat:.*#ping.*간격 \d+ms/.test(t)) && traces.some((t) => /#pong · 첫 수신/.test(t)));
+  h.onMessage(JSON.stringify(test101)); await new Promise((r) => setTimeout(r, 20));
+  assert.equal(lines.length, 1); assert.equal(lines[0].donation.unit, "TOONATION_CASH");
+  ac.abort(); await run;
 });

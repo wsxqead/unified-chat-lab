@@ -19,6 +19,7 @@
       <button role="tab" data-tab="feed" class="on">통합 피드</button>
       <button role="tab" data-tab="logs">연결 상태 · 오류 로그 <span id="errBadge" class="dot" hidden></span></button>
       <button role="tab" data-tab="debug">수신 디버그(마스킹)</button>
+      <button role="tab" data-tab="yt">YouTube 봇</button>
     </nav>
     <section id="tab-feed" class="tabpane">
       <div class="filters">
@@ -40,6 +41,20 @@
       <div class="filters"><span class="lbl">플랫폼</span><select id="debugPlatform"><option value="">전체</option></select><button id="clearDebug" class="ghost">지우기</button>
         <span class="hint">수신 원문을 토큰 · 키 · 인증 코드는 가리고 식별자는 일부만 남겨 보여 줍니다. 채팅 글 · 닉네임은 그대로입니다.</span></div>
       <div id="debug" class="debug"></div>
+    </section>
+    <section id="tab-yt" class="tabpane ytpane" hidden>
+      <div class="ytwarn">검증용 화면입니다. <b>자동 응답 · 타이머는 기본 꺼짐</b>이고, 아래에서 직접 켠 동안만 실제 YouTube 채팅으로 보냅니다(방송자 본인 채널 명의, 호출당 20 units). 테스트 방송에서만 켜세요.</div>
+      <div id="ytStatus"></div>
+      <h3>직접 발송</h3>
+      <div class="ytrow"><input id="ytText" maxlength="200" placeholder="보낼 채팅(최대 200자)" style="flex:1"><span id="ytCount" class="hint">0/200</span><button id="ytSend" class="primary">보내기</button></div>
+      <h3>명령어 자동 응답</h3>
+      <div id="ytAuto"></div>
+      <div id="ytCmds"></div>
+      <h3>타이머 메시지</h3>
+      <div id="ytTimerCtl"></div>
+      <div id="ytTimers"></div>
+      <h3>발송 로그 (성공 · 실패)</h3>
+      <div id="ytLog" class="logs"></div>
     </section>
   </main>
 </div>

@@ -16,7 +16,8 @@ server.listen(config.port, config.host, () => {
   console.log(`  YouTube 앱 정보 : ${status(config.youtube !== null)}`);
   console.log(`  치지직 앱 정보  : ${status(config.chzzk !== null)}   (후원 수집: ${config.chzzkDonation ? "on · 미확인 규격" : "off"})`);
   console.log(`  FLEXTV 수신 회원: ${status(config.flextv !== null)}   POST http://localhost:${config.port}/event/message`);
-  console.log(`  SOOP · 투네이션 : 실제 연동 비활성(규격 미확인) — 모의만 가능`);
+  console.log(`  SOOP            : 실제 연동 비활성(규격 미확인) — 모의만 가능`);
+  console.log(`  투네이션        : ${config.toonation ? "켜짐(TOONATION_ENABLED=on · 비공식 위젯 프로토콜)" : "실제 연동 꺼짐(기본) — 모의만 가능"}`);
   console.log(`  OAuth 리디렉션  : ${config.redirectBase}/api/v1/unified-chat/oauth/{YOUTUBE|CHZZK}/callback`);
   console.log("  종료: Ctrl+C\n");
 });

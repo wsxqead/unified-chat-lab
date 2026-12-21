@@ -5,14 +5,18 @@ import { platformLinkService, type PlatformLinkService } from "../vendor/platfor
 import { collectorManager, type CollectorManager } from "../vendor/platforms/manager.ts";
 import { chzzkProvider, googleProvider, type OAuthProvider } from "../vendor/platforms/providers.ts";
 import { PLATFORM_SPECS, viewOf, type ConnectionView } from "../vendor/platforms/registry.ts";
-import { memoryLeaseStore, memoryQuotaGuard } from "../vendor/platforms/runtime.ts";
+import { memoryLeaseStore } from "../vendor/platforms/runtime.ts";
+import { tokenSource } from "../vendor/platforms/tokenSource.ts";
 import { LINKABLE_PLATFORMS, type HttpFn, type LinkablePlatform } from "../vendor/platforms/types.ts";
 import { HttpError } from "../vendor/errors.ts";
 import { PLATFORMS, type ChatLine, type Platform } from "../vendor/unifiedChat/types.ts";
 import { BLOCKED_SLOTS, isBlockedPlatform } from "./blocked.ts";
 import { chzzkLabCollector } from "./chzzkLab.ts";
 import { youtubeLabCollector } from "./youtubeLab.ts";
-import { fetchPayload, isWidgetUrl, toonationCollector, toonationProvider, widgetFingerprint, wsConnector, WIDGET_NEVER_EXPIRES, type ToonConnector } from "./toonation.ts";
+import { createYoutubeBot, type YoutubeBot } from "./youtubeBot.ts";
+import { createYoutubeSender, YOUTUBE_SEND_SCOPE } from "./youtubeSend.ts";
+import { COST, createUsageTracker } from "./youtubeUsage.ts";
+import { fetchPayload, isToonationTestLine, isWidgetUrl, type Trace, toonationCollector, toonationProvider, widgetFingerprint, wsConnector, WIDGET_NEVER_EXPIRES, type ToonConnector } from "./toonation.ts";
 import type { LabConfig } from "./config.ts";
 import { createDebugHub, type DebugHub } from "./debugLog.ts";
 import { createFeed, type Feed } from "./feed.ts";
@@ -25,6 +29,19 @@ import { teeConnect, teeHttp } from "./tee.ts";
 /** 한 사람(로컬 PC 사용자)만 쓰는 lab 이라 회원은 하나. 원본 서비스의 member_uid 격리 규칙은 그대로 동작한다 */
 export const LAB_MEMBER = { memberUid: "lab-local", mid: "lab-local" } as unknown as Parameters<PlatformLinkService["begin"]>[0];
 const MEMBER_UID = "lab-local";
+
+export type YoutubeLabApi = {
+  state(): Promise<Record<string, unknown>>;
+  /** 발송 권한(youtube.force-ssl) 추가 동의 화면 주소 — 기존 연결의 다시 인증 흐름을 그대로 쓴다 */
+  consent(): Promise<{ authUrl: string }>;
+  setMode(mode: unknown): void;
+  send(text: string): Promise<Awaited<ReturnType<YoutubeBot["sendDirect"]>>>;
+  setCommands(items: unknown, respondToOwner?: boolean): void;
+  setTimers(items: unknown): void;
+  setAutoReply(enabled: boolean): void;
+  startTimers(): void;
+  stopTimers(): void;
+};
 
 export type ConnectMode = "link" | "reauth" | "change";
 export type PlatformCard = {
@@ -57,6 +74,8 @@ export type Lab = {
   /** 투네이션: 위젯 주소 연결 · 교체(다시 인증 · 계정 변경). 주소는 봉해 저장하고 어디에도 되돌려 주지 않는다 */
   connectToonation(widgetUrl: string): Promise<{ outcome: "LINKED" | "RELINKED" | "CHANGED" }>;
   connect(platform: Platform, mode: ConnectMode): Promise<{ authUrl: string }>;
+  /** YouTube 채팅 발송 · 채팅 매니저(명령어 응답 · 타이머) 검증 기능 */
+  youtube: YoutubeLabApi;
   complete(platform: Platform, input: { code: string | null; state: string | null; denied: boolean }): Promise<{ ok: boolean; outcome?: string }>;
   disconnect(platform: Platform): Promise<void>;
   setCollecting(platform: Platform, enabled: boolean): Promise<void>;
@@ -80,16 +99,64 @@ export function createLab(config: LabConfig, overrides: { http?: HttpFn; connect
   });
   const box = credentialBox(config.credKey);
   const http = teeHttp(overrides.http ?? timeoutHttp, hub);
+  /** 투네이션 단계별 진단(payload 추출 · 소켓 연결). 값은 건수 · 상태 · 호스트만 — 주소 · payload 는 싣지 않는다 */
+  const toonTrace: Trace = (step, summary, detail) => hub.event({ platform: "TOONATION", channel: step === "socket" || step === "socket-host" || step === "heartbeat" ? "socket" : "http", name: `진단 · ${step}`, summary, ...(detail ? { payload: detail } : {}) });
   const connect = teeConnect(overrides.connect ?? webSocketConnector, hub);
+  /** YouTube API 호출량 · 예상 할당량(수집기의 quota 계수기를 대신한다 — 같은 예산 · 같은 take 규칙, 파일에 이어서 기록) */
+  const usage = createUsageTracker(join(config.dataDir, "youtube-usage.json"), config.youtubeQuotaBudget);
+  let sendScopeRequested = false;
 
   const providers: Partial<Record<LinkablePlatform, OAuthProvider>> = {
     ...(config.toonation ? { TOONATION: toonationProvider as unknown as OAuthProvider } : {}),
-    ...(config.youtube ? { YOUTUBE: googleProvider(config.youtube, http) } : {}),
+    ...(config.youtube
+      ? {
+          YOUTUBE: ((base: OAuthProvider): OAuthProvider => ({
+            ...base,
+            // 발송 권한 추가 동의 때만 scope 를 바꾼다(증분 동의: 이미 준 권한은 include_granted_scopes 로 이어짐). 평소 연결은 readonly 그대로
+            authUrl: (state, redirectUri) => {
+              const url = new URL(base.authUrl(state, redirectUri));
+              if (sendScopeRequested) {
+                url.searchParams.set("scope", YOUTUBE_SEND_SCOPE);
+                url.searchParams.set("include_granted_scopes", "true");
+              }
+              return url.toString();
+            }
+          }))(googleProvider(config.youtube, http))
+        }
+      : {}),
     ...(config.chzzk ? { CHZZK: chzzkProvider(config.chzzk, http) } : {})
   };
 
   let youtubeWaiting = false;
   let manager: CollectorManager | null = null;
+
+  // ---- YouTube 채팅 발송 · 채팅 매니저 검증 ----
+  let liveChatId: string | null = null;
+  let ownChannelId: string | null = null;
+  const refreshOwn = async (): Promise<void> => {
+    ownChannelId = (await store.get(MEMBER_UID, "YOUTUBE" as LinkablePlatform))?.channelId ?? null;
+  };
+  const youtubeTokens = () => {
+    const provider = providers.YOUTUBE;
+    if (!provider) throw new HttpError(503, "NOT_CONFIGURED", "이 PC 의 .env 에 YouTube 앱 정보가 없어요.");
+    return tokenSource({ memberUid: MEMBER_UID, platform: "YOUTUBE" as LinkablePlatform }, { store, box, provider, now: Date.now, logger: hub.logger });
+  };
+  const sender = createYoutubeSender({ tokens: youtubeTokens, http, quota: usage.quota, liveChatId: () => liveChatId, hasConnection: async () => Boolean(providers.YOUTUBE) && Boolean(await store.get(MEMBER_UID, "YOUTUBE" as LinkablePlatform)) });
+  const bot = createYoutubeBot({
+    send: async (text) => {
+      const r = await sender.send(text);
+      hub.log(r.ok ? "info" : "error", "YOUTUBE", r.ok ? `채팅 발송 성공(${r.status}, ${r.units} units)` : `채팅 발송 실패: ${r.code} · ${r.reason}${r.status ? ` (HTTP ${r.status})` : ""}${r.message ? ` — ${r.message}` : ""}`);
+      return r;
+    },
+    ownChannelId: () => ownChannelId,
+    file: join(config.dataDir, "youtube-bot.json"),
+    onChange: () => changed(),
+    log: (m) => hub.log("info", "YOUTUBE", m)
+  });
+  const youtubeOnLine = async (line: ChatLine): Promise<void> => {
+    await refreshOwn();
+    bot.onLine(line);
+  };
   const link = platformLinkService({
     store,
     box,
@@ -103,16 +170,18 @@ export function createLab(config: LabConfig, overrides: { http?: HttpFn; connect
     box,
     providers,
     leases: memoryLeaseStore(),
-    quota: memoryQuotaGuard(config.youtubeQuotaBudget),
+    quota: usage.quota,
     http,
     connect,
     ingest: async (_uid, _mid, line) => {
-      const added = feed.add(line, "REAL");
-      hub.event({ platform: line.platform, channel: "sink", name: line.kind === "DONATION" ? "donation" : line.kind === "SUBSCRIPTION" ? "subscription" : "line", summary: `${added ? "추가" : "중복"} · REAL`, payload: line });
+      if (line.platform === "YOUTUBE") void youtubeOnLine(line);
+      const test = isToonationTestLine(line);
+      const added = feed.add(line, "REAL", { test });
+      hub.event({ platform: line.platform, channel: "sink", name: line.kind === "DONATION" ? "donation" : line.kind === "SUBSCRIPTION" ? "subscription" : "line", summary: `${added ? "추가" : "중복"} · REAL${test ? " · 테스트 후원" : ""}`, payload: line });
     },
     logger: hub.logger,
     youtubeMinPollMs: config.youtubeMinPollMs,
-    collectors: { ...(config.toonation ? { TOONATION: toonationCollector(overrides.toonation ?? wsConnector, { onMessage: (text) => hub.event({ platform: "TOONATION", channel: "socket", name: "message", summary: "수신", payload: text }) }) } : {}), YOUTUBE: youtubeLabCollector((w) => { if (youtubeWaiting !== w) { youtubeWaiting = w; changed(); } }), CHZZK: chzzkLabCollector({ donation: config.chzzkDonation }) },
+    collectors: { ...(config.toonation ? { TOONATION: toonationCollector(overrides.toonation ?? wsConnector, { trace: toonTrace, onMessage: (m) => hub.event({ platform: "TOONATION", channel: "socket", name: "message", summary: m.summary, payload: m.payload }) }) } : {}), YOUTUBE: youtubeLabCollector((w) => { if (youtubeWaiting !== w) { youtubeWaiting = w; changed(); } }, (id) => { if (liveChatId !== id) { liveChatId = id; changed(); } }), CHZZK: chzzkLabCollector({ donation: config.chzzkDonation }) },
     ...(overrides.timing ? { timing: overrides.timing } : {})
   });
   manager.start();
@@ -144,7 +213,7 @@ export function createLab(config: LabConfig, overrides: { http?: HttpFn; connect
     const view = row ? viewOf(row) : null;
     const unverified =
       platform === "TOONATION"
-        ? ["비공식 위젯 프로토콜(공식 연동 문서 · 서면 허용 미확인): wss://ws.toon.at + code 101 은 공개 구현 기준이며 현재 서버와 일치하는지 실제 연결로 확인 필요", "테스트 알림과 실제 후원을 구분하는 필드가 확인되지 않음(디버그 원문으로 확인)", "후원 금액 단위를 KRW 로 가정"]
+        ? ["비공식 위젯 프로토콜(공식 연동 문서 · 서면 허용 미확인). 브라우저에서 확인됨: wss://ws.toon.at/ 연결(101), 초기 설정 메시지(type 0), 테스트 후원(code 101)", "payload(연결 정보) 획득 방식은 아직 공식 위젯 구조로 확인되지 않음 — 디버그의 '진단' 항목 참고", "heartbeat(#ping/#pong 텍스트 메시지)의 방향 · 주기는 미확인", "후원 금액은 투네이션 캐시 단위(원화 환산 여부 미확인), 이벤트 고유 id 미확인(uid 는 중복 키로 쓰지 않음)"]
       : platform === "CHZZK"
         ? ["실제 CHAT 소켓 리스너 이름 · payload 형식(객체/문자열)은 실방송 확인 필요(원본 문서 B-5)", ...(config.chzzkDonation ? ["후원 구독 경로 · DONATION payload 필드는 미확인(CHZZK_DONATION=on)"] : ["후원은 CHZZK_DONATION=on 일 때만(미확인 규격)"])]
         : ["슈퍼챗 · 멤버십은 받지 않음(FLEXTV 본체 경유 후원과 겹침 확인 전)", "하루 할당량 10,000 units 를 프로젝트가 공유"];
@@ -158,7 +227,7 @@ export function createLab(config: LabConfig, overrides: { http?: HttpFn; connect
     };
   };
 
-  return {
+  const lab: Lab = {
     config,
     feed,
     hub,
@@ -181,14 +250,52 @@ export function createLab(config: LabConfig, overrides: { http?: HttpFn; connect
       hub.log("info", p, `${mode === "link" ? "연결" : mode === "reauth" ? "다시 인증" : "계정 변경"} 시작`);
       return { authUrl };
     },
+    youtube: {
+      async state() {
+        await refreshOwn();
+        const scope = await sender.scopeStatus();
+        const row = await store.get(MEMBER_UID, "YOUTUBE" as LinkablePlatform);
+        const view = row ? viewOf(row) : null;
+        const minPollMs = config.youtubeMinPollMs;
+        return {
+          configured: Boolean(providers.YOUTUBE),
+          connection: view ? { connection: view.connection, collect: view.collect.state, account: view.account.title, channel: maskId(view.account.handle) } : null,
+          scope: { ...scope, required: "youtube.force-ssl" },
+          liveChatDetected: liveChatId !== null,
+          waitingBroadcast: youtubeWaiting,
+          usage: usage.snapshot(),
+          estimate: { minPollMs, pollUnitsPerHour: Math.round((3_600_000 / minPollMs) * 5), insertUnits: COST.CHAT_INSERT },
+          bot: bot.state()
+        };
+      },
+      async consent() {
+        if (!providers.YOUTUBE) throw new HttpError(503, "NOT_CONFIGURED", "이 PC 의 .env 에 YouTube 앱 정보가 없어요.");
+        sendScopeRequested = true;
+        try {
+          const r = await lab.connect("YOUTUBE", "reauth");
+          hub.log("info", "YOUTUBE", "발송 권한(youtube.force-ssl) 추가 동의 시작");
+          return r;
+        } finally {
+          sendScopeRequested = false;
+        }
+      },
+      setMode: (m) => bot.setMode(m),
+      send: (text) => bot.sendDirect(text),
+      setCommands: (items, respondToOwner) => bot.setCommands(items, typeof respondToOwner === "boolean" ? { respondToOwner } : {}),
+      setTimers: (items) => bot.setTimers(items),
+      setAutoReply: (enabled) => bot.setAutoReply(enabled),
+      startTimers: () => bot.startTimers(),
+      stopTimers: () => bot.stopTimers()
+    },
     async connectToonation(widgetUrl) {
       if (!config.toonation) throw new HttpError(409, "BLOCKED", "투네이션 실제 연동은 .env 의 TOONATION_ENABLED=on 으로 직접 켠 경우에만 쓸 수 있어요.");
       const url = widgetUrl.trim();
       if (!isWidgetUrl(url)) throw new HttpError(400, "BAD_WIDGET_URL", "투네이션 알림 위젯 주소(https://toon.at/widget/…) 형식이 아니에요.");
       // 연결 전에 한 번 확인: 위젯 페이지에서 연결 정보를 읽을 수 있는가(오류 문구에 주소는 싣지 않음)
       try {
-        await fetchPayload(http, url, AbortSignal.timeout(20_000));
+        await fetchPayload(http, url, AbortSignal.timeout(20_000), toonTrace);
       } catch (error) {
+        hub.log("error", "TOONATION", `위젯 확인 실패: ${error instanceof Error ? error.message : "원인 불명"}`);
         throw new HttpError(422, "WIDGET_CHECK_FAILED", error instanceof Error ? error.message : "위젯 주소를 확인하지 못했어요.");
       }
       const fingerprint = widgetFingerprint(url);
@@ -264,7 +371,10 @@ export function createLab(config: LabConfig, overrides: { http?: HttpFn; connect
     },
     async close() {
       if (autoTimer) clearInterval(autoTimer);
+      bot.close();
+      usage.flush();
       await manager?.stop();
     }
   };
+  return lab;
 }

@@ -20,7 +20,8 @@ export function fixLiveBroadcastsUrl(url: string): string {
 
 type ErrorBody = { error?: { errors?: { reason?: string }[]; message?: string; code?: number } };
 
-export function youtubeLabCollector(onWaiting: (waiting: boolean) => void = () => {}): Collector {
+/** onChat: 수집기가 읽고 있는 진행 중 방송의 liveChatId(발송 대상). 방송이 끝나거나 채팅을 못 찾으면 null */
+export function youtubeLabCollector(onWaiting: (waiting: boolean) => void = () => {}, onChat: (liveChatId: string | null) => void = () => {}): Collector {
   return (env: CollectorEnv) => {
     const http: CollectorEnv["http"] = async (url, init) => {
       const isBroadcasts = /\/liveBroadcasts\?/.test(url);
@@ -38,7 +39,12 @@ export function youtubeLabCollector(onWaiting: (waiting: boolean) => void = () =
             return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
           }
         }
-      } else if (/\/liveChat\/messages\?/.test(url) && res.ok) onWaiting(false);
+      } else if (/\/liveChat\/messages\?/.test(url) && (init?.method ?? "GET") === "GET") {
+        if (res.ok) {
+          onWaiting(false);
+          onChat(new URL(url).searchParams.get("liveChatId"));
+        } else if (res.status === 403 || res.status === 404) onChat(null);
+      }
       return res;
     };
     return youtubeCollector({ ...env, http });
